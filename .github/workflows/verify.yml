@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   open:
-    runs-on: macos-26
-    timeout-minutes: 30
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        variant: [fix]
+        variant: [main, delegate-only, fix]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       BASE: 2e2a4182eec351eea04bd4303a2060e3898f588a
@@ -56,3 +56,35 @@ jobs:
         with:
           name: shots-${{ matrix.variant }}
           path: ${{ runner.temp }}/shots
+
+  tests:
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [main, fix]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      BASE: 2e2a4182eec351eea04bd4303a2060e3898f588a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Pick the variant
+        run: |
+          if [ "${{ matrix.variant }}" = main ]; then git checkout "$BASE" -- Tecolot; fi
+          git diff --stat "$BASE" -- Tecolot
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Tecolot.xcodeproj \
+            -scheme Tecolot \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -skipPackagePluginValidation \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/test.log" 2>&1 || result=$?
+          grep -E "error:|✘|FolderOpener|Test run with|TEST (SUCCEEDED|FAILED)|Executed [0-9]+ test" "$RUNNER_TEMP/test.log" | sort -u | tail -80
+          exit ${result:-0}
