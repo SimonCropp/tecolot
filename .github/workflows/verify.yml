@@ -1,0 +1,90 @@
+name: Verify open folders
+
+on:
+  push:
+    branches:
+      - verify-open-folders
+
+permissions:
+  contents: read
+
+jobs:
+  open:
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [main, delegate-only, fix]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      BASE: 2e2a4182eec351eea04bd4303a2060e3898f588a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Pick the variant
+        run: |
+          case "${{ matrix.variant }}" in
+            main) git checkout "$BASE" -- Tecolot ;;
+            delegate-only) sed -i '' -e '/handlesExternalEvents/d' -e '/SwiftUI otherwise shows this window/d' Tecolot/TecolotApp.swift ;;
+          esac
+          git diff --stat "$BASE" -- Tecolot
+          git diff "$BASE" -- Tecolot
+      - name: Check the formatting
+        if: matrix.variant == 'fix'
+        run: |
+          brew install swiftformat
+          swiftformat --version
+          swiftformat --lint Tecolot/FolderOpener.swift Tecolot/TecolotApp.swift
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Tecolot.xcodeproj \
+            -scheme Tecolot \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -skipPackagePluginValidation \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/build.log"; tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -E "(FolderOpener|TecolotApp)\.swift.*(warning|error)" "$RUNNER_TEMP/build.log" | sort -u || true
+      - name: Open folders with it
+        run: bash verify/open.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.variant }}
+          path: ${{ runner.temp }}/shots
+
+  tests:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [main, fix]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      BASE: 2e2a4182eec351eea04bd4303a2060e3898f588a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Pick the variant
+        run: |
+          if [ "${{ matrix.variant }}" = main ]; then git checkout "$BASE" -- Tecolot; fi
+          git diff --stat "$BASE" -- Tecolot
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Tecolot.xcodeproj \
+            -scheme Tecolot \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -skipPackagePluginValidation \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/test.log" 2>&1 || result=$?
+          grep -E "error:|✘|FolderOpener|Test run with|TEST (SUCCEEDED|FAILED)|Executed [0-9]+ test" "$RUNNER_TEMP/test.log" | sort -u | tail -80
+          exit ${result:-0}
